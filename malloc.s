@@ -18,6 +18,69 @@ EXIT_FAILURE = 1
 
 .text
 
+
+# print format string. supports %d %s
+# it will print %d directly, whereas %s interpreted as memory addresses
+
+# Args:
+#   $a0     char*   format string
+#   $a1     void    arg1
+#   $a2     void    arg2
+#   $a3     void    arg3
+
+printf:
+        sw $a1, printf_args+0
+        sw $a2, printf_args+4
+        sw $a3, printf_args+8
+
+        move $t0, $a0   # ptr
+        li $t3, 0       # argi
+
+printf_loop_cond:
+        lb $t1, 0($t0) # *ptr
+
+        beqz $t1, printf_loop_end
+
+printf_loop_body:
+        lb $t2, 1($t0) # *(ptr+1)
+
+        bne $t1, '%', printf_loop_body_putchar
+
+        beq $t2, 'd', printf_loop_body_decimal
+        beq $t2, 's', printf_loop_body_string
+
+printf_loop_body_putchar:
+        li $v0, SYSCALL_PRINT_CHAR
+        move $a0, $t1
+        syscall
+        b printf_loop_step
+
+printf_loop_body_decimal:
+        li $v0, SYSCALL_PRINT_INT
+        lw $a0, printf_args($t3)
+        syscall
+        addi $t0, $t0, 1         # ++ptr (consume formatchar)
+        b printf_loop_body_wasformat
+
+printf_loop_body_string:
+        li $v0, SYSCALL_PRINT_STRING
+        lw $a0, printf_args($t3)
+        syscall
+        addi $t0, $t0, 1         # ++ptr (consume formatchar)
+        b printf_loop_body_wasformat
+
+printf_loop_body_wasformat:
+        addi $t3, $t3, 4         # ++argi
+
+printf_loop_step:
+        addi $t0, $t0, 1    	# ++ptr (consume %)
+        b printf_loop_cond
+
+printf_loop_end:
+printf_epi:
+        li $v0, 0
+        jr $ra 
+
 # strlen: get length of string (excluding null terminator)
 # Args:
 #	$a0	char*	string
@@ -125,6 +188,11 @@ main:
 	li $a1, READLINE_BUFFER_SIZE
 	syscall
 
+	# show address of static buffer
+	la $a0, addr1str
+	la $a1, readline_buffer
+	jal printf
+
 	la $a0, readline_buffer
 	jal strlen
 
@@ -140,6 +208,11 @@ main:
 	la $a1, readline_buffer # src
 	jal strcpy
 
+	# show address of dynamic buffer
+	la $a0, addr2str
+	move $a1, $s1
+	jal printf
+
 	li $v0, SYSCALL_PRINT_STRING
 	move $a0, $s1 
 	syscall
@@ -151,10 +224,20 @@ main_epi:
 
 .data
 
+addr1str:
+	.asciiz "static buffer address: %d\n"
+
+addr2str:
+	.asciiz "heap allocated address: %d\n"
+
 
 READLINE_BUFFER_SIZE = 256
 readline_buffer:
 	.space READLINE_BUFFER_SIZE
+
+printf_args:
+        .align 2
+        .word 0,0,0
 
 heap_end_addr:
 	.align 2
