@@ -18,90 +18,146 @@ EXIT_FAILURE = 1
 
 .text
 
+# strlen: get length of string (excluding null terminator)
+# Args:
+#	$a0	char*	string
+# Returns:
+#	$v0	int	size
+strlen:
+	move $t0, $a0
+	move $t1, $a0
+
+strlen_loop_cond:
+	lb $t2, 0($t1)
+	beqz $t2, strlen_loop_end
+strlen_loop_step:
+	addi $t1, $t1, 1
+	b strlen_loop_cond
+strlen_loop_end:
+	sub $v0, $t1, $t0
+strlen_epi:
+	jr $ra
+
+# strcpy: copy src into dest
+# Args:
+#	$a0	char*	dest
+#	$a1	char*	src
+strcpy:
+	move $t0, $a0
+	move $t1, $a1
+
+strcpy_loop_cond:
+	lb $t2, 0($t1)
+
+	beqz $t2, strcpy_loop_end # if (*src == '\0') return
+
+	sb $t2, 0($t0)
+
+strcpy_loop_step:
+	addi $t0, $t0, 1
+	addi $t1, $t1, 1
+	b strcpy_loop_cond
+strcpy_loop_end:
+strcpy_epi:
+	jr $ra 
+
+
+# malloc: allocate memory using sbrk (extend data segment)
+# its really calloc in disguise
 # Args:
 # 	$a0 number of bytes to allocate
 # 	$a1 alignment
 # Returns:
 # 	$v0 start address
 malloc:
-	lw $t0, heap_end_addr
-	move $t4, $a1
+	move $t0, $a0   # n
+	move $t1, $a1   # alignment
 
+	lw $t2, heap_end_addr
 
 	# addr - addr % alignment + alignment if addr % alignment != 0
-	rem $t1, $t0, $a1 
+	rem $t3, $t2, $t1 
 
-	move $t3, $t0
-	
-	beqz $t1, malloc_start_addr_aligned
+	move $t6, $t0	# n' = n
+	move $t5, $t2   # start_addr = heap_end_adr
 
-	sub $t2, $a1, $t1 # temp = alignment - addr % alignment
-	add $t3, $t0, $t2 # addr = addr + temp
+	beqz $t3, malloc_start_addr_aligned
 
-	add $a0, $a0, $t2 # n += temp ( allocate more )
+	sub $t4, $t1, $t3 # temp = alignment - addr % alignment
+	add $t5, $t2, $t4 # start_addr = addr + temp
+
+	add $t6, $t0, $t4 # n' = n + temp ( allocate more )
 
 malloc_start_addr_aligned:
 	li $v0, SYSCALL_PROC_SBRK
-	syscall 
+	move $a0, $t6
+	syscall
 
 	# update heap end addr
-	add $t5, $t0, $t4	
-	sw $t5, heap_end_addr
-	
+	add $t7, $t2, $t6 # end_addr = heap_addr + n'
+	sw $t7, heap_end_addr
+
+	# zero all memory
+malloc_loop_init:
+	move $t7, $t5
+	lw $t8, heap_end_addr
+malloc_loop_cond:
+	bgt $t7, $t8, malloc_loop_end
+malloc_loop_body:
+	sb $0, 0($t7) # *ptr = 0
+malloc_loop_step:
+	addi $t7, 1
+	b malloc_loop_cond
+malloc_loop_end:
 malloc_epi:
-	move $v0, $t3 # start address 
+	move $v0, $t5
 
 	jr $ra
 
-
 main: 
-	
-	# init heap
-	HEAP_ALLOC_SIZE = 20
-
+	# store heap end address, required for malloc
 	la $t0, heap_begin
 	sw $t0, heap_end_addr
 
-	li $a0, HEAP_ALLOC_SIZE
-	li $a1, 4
-	jal malloc 
-
-	move $t2, $v0
-	
-
-fill_init:
-	move $s0, $v0
-	add $s1, $s0, HEAP_ALLOC_SIZE
-fill_cond:
-	bge $s0, $s1, fill_end
-fill_body:
-	li $v0, SYSCALL_PRINT_INT
-	move $a0, $s0 
-	syscall 
-
-	li $v0, SYSCALL_PRINT_STRING
-	la $a0, newline 
+	# prompt for string
+	li $v0, SYSCALL_READ_STRING
+	la $a0, readline_buffer
+	li $a1, READLINE_BUFFER_SIZE
 	syscall
 
+	la $a0, readline_buffer
+	jal strlen
 
-fill_step:
-	add $s0, $s0, 1
-	b fill_cond 
-fill_end:
+	move $s0, $v0 
 
+	move $a0, $v0   # sizeof string
+	li $a1, 1	# 1 byte alignment
+	jal malloc
+
+	move $s1, $v0 # string pointer
+	
+	move $a0, $s1 		# dest
+	la $a1, readline_buffer # src
+	jal strcpy
+
+	li $v0, SYSCALL_PRINT_STRING
+	move $a0, $s1 
+	syscall
 
 main_epi:
-	li $v0, EXIT_SUCCESS
-	
-	li $ra, 0x8000000c
-	jr $ra
-
+	li $v0, SYSCALL_PROC_EXITCODE
+	li $a0, EXIT_SUCCESS
+	syscall 
 
 .data
 
-newline: .asciiz "\n"
+
+READLINE_BUFFER_SIZE = 256
+readline_buffer:
+	.space READLINE_BUFFER_SIZE
 
 heap_end_addr:
+	.align 2
 	.word 0
 
 heap_begin:
